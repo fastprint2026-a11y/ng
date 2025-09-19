@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ZAIN.NET Crypto Futures – Auto Scan 50 Coin + Notifikasi</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root{--bg:#071024;--card:#0f1724;--text:#e6f2ff;--accent:#22c55e;--danger:#ff6b6b;}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Segoe UI,Roboto}
+.wrap{max-width:1200px;margin:14px auto;padding:12px}
+header{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:12px}
+.list{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.coin{padding:10px;border-radius:10px;border:1px solid #17283a;background:#081826}
+.kpi{display:flex;gap:8px;flex-wrap:wrap}
+.kpi .box{background:#071826;padding:8px;border-radius:8px}
+.pill{padding:3px 8px;border-radius:12px;font-size:12px}
+.pill.long{background:#063;color:#bfffe0}
+.mark-btn{padding:6px 8px;margin:2px;border-radius:8px;border:none;cursor:pointer;background:#1f4f7a;color:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>ZAIN.NET Crypto Futures</h1>
+  <div class="small">Auto Scan 50 Coin USDT + Winrate Bundar + Notifikasi</div>
+</header>
+
+<section class="card">
+  <label>Interval:
+    <select id="interval">
+      <option value="1m">1m</option>
+      <option value="5m">5m</option>
+      <option value="15m">15m</option>
+      <option value="1h" selected>1h</option>
+      <option value="4h">4h</option>
+      <option value="1d">1d</option>
+    </select>
+  </label>
+  <button id="startBtn">Start Scan</button>
+  <span>Status: <span id="status">Idle</span></span>
+</section>
+
+<section class="grid">
+  <div class="card">
+    <div class="kpi" id="kpis"></div>
+    <div id="list" class="list"></div>
+  </div>
+  <div class="card">
+    <h3>Winrate Global</h3>
+    <canvas id="winrateChart" width="200" height="200"></canvas>
+    <div id="winrateText" style="text-align:center;margin-top:8px;font-weight:bold"></div>
+  </div>
+</section>
+
+<div id="log" style="white-space:pre-wrap;font-size:12px"></div>
+
+<!-- Suara notifikasi -->
+<audio id="soundTP" src="https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg"></audio>
+<audio id="soundSL" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg"></audio>
+</div>
+
+<script>
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const log=msg=>{document.getElementById('log').innerText+=msg+"\n";console.log(msg);};
+
+// ==== Notifikasi ====
+if ("Notification" in window) {
+  if (Notification.permission !== "granted") {
+    Notification.requestPermission();
+  }
+}
+function notifySignal(symbol,type){
+  let msg= type==="TP" ? `${symbol} HIT TP ✅` : `${symbol} HIT SL ❌`;
+  if(Notification.permission==="granted"){ new Notification(msg); }
+  if(type==="TP") document.getElementById('soundTP').play();
+  if(type==="SL") document.getElementById('soundSL').play();
+  log(msg);
+}
+
+// ==== Winrate ====
+const WINRATE_KEY='zain_winrate_v7';
+function getWinrate(){try{return JSON.parse(localStorage.getItem(WINRATE_KEY)||'{"wins":0,"total":0}')}catch(e){return{wins:0,total:0}}}
+function setWinrate(d){localStorage.setItem(WINRATE_KEY,JSON.stringify(d));}
+function recordWin(win,sym){
+  let w=getWinrate();w.total++;if(win)w.wins++;
+  setWinrate(w);updateWinrateUI();
+  notifySignal(sym, win?"TP":"SL");
+}
+
+let winrateChart=null;
+function updateWinrateUI(){
+  const w=getWinrate();
+  const wr=w.total?Math.round(w.wins/w.total*100):0;
+  const ctx=document.getElementById('winrateChart').getContext('2d');
+  if(winrateChart)winrateChart.destroy();
+  winrateChart=new Chart(ctx,{type:'doughnut',data:{labels:['Win','Loss'],datasets:[{data:[w.wins,w.total-w.wins],backgroundColor:['#22c55e','#ff6b6b'],borderWidth:0}]},options:{cutout:'70%',plugins:{legend:{display:false}}}});
+  document.getElementById('winrateText').innerText=`Winrate: ${wr}% (${w.wins}/${w.total})`;
+}
+
+// ==== Backtest Akurasi ====
+function backtestAccuracy(closes){
+  let wins=0,loss=0;
+  for(let i=20;i<closes.length-20;i+=10){
+    let entry=closes[i],sl=entry*0.99,tp=entry*1.02;
+    let slice=closes.slice(i,i+20);
+    if(slice.some(p=>p>=tp)){wins++}
+    else if(slice.some(p=>p<=sl)){loss++}
+  }
+  let total=wins+loss;
+  return total?Math.round(wins/total*100):50;
+}
+
+// ==== Render Coin ====
+function renderCoin(symbol,price,acc){
+  if(acc<70)return;
+  const list=document.getElementById('list');
+  let div=document.createElement('div');div.className='coin';
+  div.innerHTML=`<div><strong>${symbol}</strong> <span class="pill long">LONG</span></div>
+  <div class="small">Price ${price} • Acc ${acc}%</div>
+  <button class="mark-btn">Mark Win</button><button class="mark-btn">Mark Loss</button>`;
+  div.querySelectorAll('.mark-btn')[0].onclick=()=>recordWin(true,symbol);
+  div.querySelectorAll('.mark-btn')[1].onclick=()=>recordWin(false,symbol);
+  list.appendChild(div);
+}
+
+// ==== Binance Fetch ====
+async function fetchTopUSDT(limit=50){
+  const url=`https://api.binance.com/api/v3/ticker/24hr`;
+  const r=await fetch(url);const data=await r.json();
+  return data.filter(x=>x.symbol.endsWith('USDT'))
+             .sort((a,b)=>parseFloat(b.quoteVolume)-parseFloat(a.quoteVolume))
+             .slice(0,limit)
+             .map(x=>x.symbol);
+}
+async function fetchKlines(symbol,interval='1h',limit=200){
+  const url=`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+  const r=await fetch(url);return await r.json();
+}
+
+// ==== Start Scan ====
+document.getElementById('startBtn').onclick=async()=>{
+  document.getElementById('status').innerText='Scanning...';
+  document.getElementById('list').innerHTML='';
+  const interval=document.getElementById('interval').value;
+  const coins=await fetchTopUSDT(50);
+  log("Scanning "+coins.length+" coins @ "+interval);
+  for(let sym of coins){
+    try{
+      let data=await fetchKlines(sym,interval,200);
+      let closes=data.map(k=>+k[4]);
+      let acc=backtestAccuracy(closes);
+      renderCoin(sym,closes.at(-1).toFixed(2),acc);
+      log(`${sym} [${interval}] acc=${acc}%`);
+      await sleep(300);
+    }catch(e){log(`${sym} gagal: ${e.message}`)}
+  }
+  document.getElementById('status').innerText='Done';
+  updateWinrateUI();
+};
+updateWinrateUI();
+</script>
+</body>
+</html>
